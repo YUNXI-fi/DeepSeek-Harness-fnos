@@ -1,12 +1,9 @@
 # DeepSeek Harness 飞牛 fnOS 应用（FPK 源）
 
-> 目标：把 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)（`dsh`）打包成 fnOS 应用（`.fpk`），
 > 接入飞牛**统一网关**（桌面图标 + 反向代理 + 登录态），并遵循 fnOS 应用规范（非 root 运行、数据持久化、生命周期管理）。
->
 > 方案类型：**原生（Native）FPK**，依赖 fnOS 系统级 Node.js 24 运行时。
 > 本目录即 FPK 源文件（manifest / cmd / config / ui / app），`app.tgz` 由打包脚本生成后合并出包。
 > 当前状态：可构建、可安装。dsh 为开发者预览版，升级需关注破坏性变更。
-
 ---
 
 ## 1. 结论速览
