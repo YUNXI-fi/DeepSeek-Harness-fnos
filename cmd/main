@@ -31,10 +31,8 @@ mkdir -p "${WORKSPACE}" 2>/dev/null || true
 
 # 应用用户无系统 home（/home/deepseekharness 不存在），但 dsh 的目录选择器
 # 用 os.homedir() 作默认浏览位置，会 ENOENT。把 HOME 指向工作区目录，
-# 使工具内默认工作目录即为 @appshare/deepseek-harness。
-if [ -z "${HOME:-}" ] || [ ! -d "${HOME}" ]; then
-    export HOME="${WORKSPACE}"
-fi
+# 使工具内默认工作目录即为 @appshare/deepseek-harness（root 版同样生效）。
+export HOME="${WORKSPACE}"
 mkdir -p "${HOME}" 2>/dev/null || true
 
 # dsh 主程序（build.sh 打包进 app.tgz）

@@ -1,7 +1,5 @@
 {
     "defaults": {
-        "run-as": "package"
-    },
-    "username": "deepseekharness",
-    "groupname": "deepseekharness"
+        "run-as": "root"
+    }
 }
