@@ -1,0 +1,23 @@
+#!/bin/bash
+# 安装后回调：准备数据目录与工作区
+set -e
+
+WORKSPACE="${TRIM_DATA_SHARE_PATHS%%:*}"
+if [ -z "$WORKSPACE" ]; then
+    WORKSPACE="${TRIM_PKGVAR}/workspace"
+fi
+mkdir -p "${WORKSPACE}" "${TRIM_PKGVAR}/dsh-home" 2>/dev/null || true
+
+# 工作区说明文件（用户可在「文件管理 → 应用文件」中看到）
+if [ ! -f "${WORKSPACE}/README.md" ]; then
+    cat > "${WORKSPACE}/README.md" <<'EOF'
+# DeepSeek Harness 工作区
+
+本目录是 dsh 的默认工作区根目录。在 dsh Web UI 的「Choose workspace」中选择本目录即可开始使用。
+
+如需让 dsh 访问 NAS 上的其他目录，请在「系统设置 → 应用设置 → deepseekharness → 授权目录」中授权。
+EOF
+fi
+
+echo "install_callback done"
+exit 0

@@ -1,0 +1,9 @@
+#!/bin/bash
+# 升级后回调：目录准备（与安装一致）
+set -e
+exec "$(dirname "$0")/install_callback" 2>/dev/null || {
+    WORKSPACE="${TRIM_DATA_SHARE_PATHS%%:*}"
+    [ -z "$WORKSPACE" ] && WORKSPACE="${TRIM_PKGVAR}/workspace"
+    mkdir -p "${WORKSPACE}" "${TRIM_PKGVAR}/dsh-home" 2>/dev/null || true
+}
+exit 0

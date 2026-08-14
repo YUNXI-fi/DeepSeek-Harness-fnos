@@ -1,0 +1,6 @@
+#!/bin/bash
+# 卸载前回调：确保 dsh 进程完全退出（数据保留在 var/ 与 shares/，由系统策略决定）
+pkill -f "dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" 2>/dev/null || true
+sleep 1
+pkill -9 -f "dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" 2>/dev/null || true
+exit 0

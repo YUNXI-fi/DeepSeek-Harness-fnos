@@ -1,0 +1,235 @@
+#!/bin/bash
+# ============================================================
+# DeepSeek Harness (dsh) — fnOS 生命周期管理脚本
+# 由 fnOS 应用中心调用：start / stop / status
+# 环境变量由系统注入，详见 fnOS 开发者文档「环境变量」章节
+# ============================================================
+
+LOG_FILE="${TRIM_PKGVAR}/dsh.log"
+PID_FILE="${TRIM_PKGVAR}/dsh.pid"
+PROXY_PID_FILE="${TRIM_PKGVAR}/proxy.pid"
+
+# fnOS 统一网关 unix socket（ui/config 的 gatewaySocket）
+SOCKET_PATH="${TRIM_APPDEST}/deepseekharness.sock"
+GATEWAY_PREFIX="/app/deepseekharness"
+# 代理脚本（build.sh 打包进 app.tgz）
+PROXY_ENTRY="${TRIM_APPDEST}/proxy.js"
+
+# Node.js 运行时（fnOS 系统依赖应用）
+export PATH="/var/apps/nodejs_v24/target/bin:$PATH"
+
+# dsh 家目录：保存 profiles / 配置 / 会话（持久化在 var，卸载时保留）
+export DSH_HOME="${DSH_HOME:-${TRIM_PKGVAR}/dsh-home}"
+
+# 工作区根目录：优先使用应用共享目录（用户可在文件管理器「应用文件」中看到），
+# 回退到 var/workspace
+WORKSPACE="${TRIM_DATA_SHARE_PATHS%%:*}"
+if [ -z "$WORKSPACE" ] || [ ! -d "$WORKSPACE" ]; then
+    WORKSPACE="${TRIM_PKGVAR}/workspace"
+fi
+mkdir -p "${WORKSPACE}" 2>/dev/null || true
+
+# 应用用户无系统 home（/home/deepseekharness 不存在），但 dsh 的目录选择器
+# 用 os.homedir() 作默认浏览位置，会 ENOENT。把 HOME 指向工作区目录，
+# 使工具内默认工作目录即为 @appshare/deepseek-harness。
+if [ -z "${HOME:-}" ] || [ ! -d "${HOME}" ]; then
+    export HOME="${WORKSPACE}"
+fi
+mkdir -p "${HOME}" 2>/dev/null || true
+
+# dsh 主程序（build.sh 打包进 app.tgz）
+DSH_ENTRY="${TRIM_APPDEST}/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"
+# 插件管理所需的 pnpm（构建时随包捆绑）
+export PATH="${TRIM_APPDEST}/.local/bin:$PATH"
+
+# ------------------------------------------------------------
+# /api 浏览器信任围栏（防 DNS rebinding）：
+# dsh 绑 127.0.0.1 时不会自动派生 LAN 地址，经飞牛网关访问时
+# Host 头是 NAS 的 IP/域名，必须显式 --trusted-host，否则 /api 403。
+# 收集：本机所有局域网 IPv4 + 安装向导填写的额外域名。
+# ------------------------------------------------------------
+build_trusted_args() {
+    local hosts=() h
+    # 本机 LAN IPv4（优先 hostname -I，回退 ip 命令；只保留 IPv4，IPv6 会被 fence 拒绝）
+    local lan
+    lan=$(hostname -I 2>/dev/null)
+    if [ -n "$lan" ]; then
+        lan=$(echo "$lan" | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | tr '\n' ' ')
+    else
+        lan=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | tr '\n' ' ')
+    fi
+    for h in $lan; do
+        [ -n "$h" ] && hosts+=("--trusted-host" "$h")
+    done
+    # 安装向导填写的额外地址（逗号分隔）
+    local extra="${wizard_trusted_hosts:-}"
+    if [ -n "$extra" ]; then
+        IFS=',' read -ra EXTRA <<< "$extra"
+        for h in "${EXTRA[@]}"; do
+            h="$(echo "$h" | xargs)"
+            [ -n "$h" ] && hosts+=("--trusted-host" "$h")
+        done
+    fi
+    printf '%s\n' "${hosts[@]}"
+}
+
+log_msg() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
+}
+
+check_process() {
+    local pid=$1
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+app_pid() {
+    if [ -r "${PID_FILE}" ]; then
+        head -n 1 "${PID_FILE}" | tr -d '[:space:]'
+    fi
+}
+
+proxy_pid() {
+    if [ -r "${PROXY_PID_FILE}" ]; then
+        head -n 1 "${PROXY_PID_FILE}" | tr -d '[:space:]'
+    fi
+}
+
+proxy_status() {
+    local pid
+    pid=$(proxy_pid)
+    if check_process "$pid" && [ -S "${SOCKET_PATH}" ]; then
+        return 0
+    fi
+    rm -f "${PROXY_PID_FILE}"
+    return 1
+}
+
+status() {
+    local pid
+    pid=$(app_pid)
+    if check_process "$pid"; then
+        return 0
+    fi
+    rm -f "${PID_FILE}"
+    return 1
+}
+
+start_process() {
+    if status; then
+        log_msg "dsh already running (pid $(app_pid))"
+        return 0
+    fi
+
+    # 准备数据目录
+    mkdir -p "${DSH_HOME}" "${WORKSPACE}" 2>/dev/null || true
+    if [ ! -x "$(command -v node)" ]; then
+        echo "Node.js 运行时不可用，请确认 nodejs_v24 依赖应用已安装" > "${TRIM_TEMP_LOGFILE}"
+        return 1
+    fi
+    if [ ! -f "${DSH_ENTRY}" ]; then
+        echo "dsh 程序文件缺失：${DSH_ENTRY}" > "${TRIM_TEMP_LOGFILE}"
+        return 1
+    fi
+
+    log_msg "Starting dsh (port ${TRIM_SERVICE_PORT:-3080}, workspace ${WORKSPACE}) ..."
+
+    # 首次启动时 dsh 会自动初始化 web profile（模板初始化，可能耗时数十秒）
+    cd "${WORKSPACE}" || return 1
+    # shellcheck disable=SC2046
+    nohup node "${DSH_ENTRY}" web --port "${TRIM_SERVICE_PORT:-3080}" \
+        $(build_trusted_args) \
+        >> "${LOG_FILE}" 2>&1 &
+    printf "%s" "$!" > "${PID_FILE}"
+
+    # 等待端口就绪（最多 120 秒）
+    local waited=0
+    while [ $waited -lt 120 ]; do
+        if status; then
+            if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:${TRIM_SERVICE_PORT:-3080}/" 2>/dev/null; then
+                log_msg "dsh is up (pid $(app_pid))"
+                return 0
+            fi
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+
+    log_msg "dsh started but not ready within ${waited}s; check ${LOG_FILE}"
+    return 0
+}
+
+start_proxy() {
+    if proxy_status; then
+        log_msg "gateway proxy already running (pid $(proxy_pid))"
+        return 0
+    fi
+    if [ ! -f "${PROXY_ENTRY}" ]; then
+        log_msg "proxy script missing: ${PROXY_ENTRY}"
+        return 1
+    fi
+    log_msg "Starting gateway proxy on ${SOCKET_PATH} ..."
+    nohup node "${PROXY_ENTRY}" "${SOCKET_PATH}" "${GATEWAY_PREFIX}" "127.0.0.1:${TRIM_SERVICE_PORT:-3080}" \
+        >> "${LOG_FILE}" 2>&1 &
+    printf "%s" "$!" > "${PROXY_PID_FILE}"
+    sleep 1
+    if [ -S "${SOCKET_PATH}" ]; then
+        log_msg "gateway proxy is up (pid $(proxy_pid))"
+        return 0
+    fi
+    log_msg "gateway proxy failed to create socket; check ${LOG_FILE}"
+    return 1
+}
+
+stop_proxy() {
+    log_msg "Stopping gateway proxy ..."
+    local pid
+    pid=$(proxy_pid)
+    if check_process "$pid"; then
+        kill -TERM "$pid" 2>/dev/null
+        sleep 1
+    fi
+    rm -f "${PROXY_PID_FILE}" "${SOCKET_PATH}"
+    return 0
+}
+
+stop_process() {
+    log_msg "Stopping dsh ..."
+    local pid
+    pid=$(app_pid)
+    if check_process "$pid"; then
+        kill -TERM "$pid" 2>/dev/null
+        local count=0
+        while check_process "$pid" && [ $count -lt 10 ]; do
+            sleep 1
+            count=$((count + 1))
+        done
+        if check_process "$pid"; then
+            kill -KILL "$pid" 2>/dev/null
+            sleep 1
+        fi
+    fi
+    rm -f "${PID_FILE}"
+    # 兜底：清理残留的 dsh 进程
+    pkill -f "dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" 2>/dev/null || true
+    return 0
+}
+
+case $1 in
+start)
+    start_process && start_proxy
+    ;;
+stop)
+    stop_process
+    stop_proxy
+    ;;
+status)
+    if status && proxy_status; then
+        exit 0
+    else
+        exit 3
+    fi
+    ;;
+*)
+    exit 1
+    ;;
+esac

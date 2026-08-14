@@ -1,0 +1,19 @@
+{
+    ".url": {
+        "deepseekharness.Application": {
+            "title": "DeepSeek Harness",
+            "desc": "DeepSeek AI Agent Harness",
+            "icon": "images/icon_{0}.png",
+            "type": "iframe",
+            "protocol": "http",
+            "port": "",
+            "url": "/app/deepseekharness",
+            "allUsers": false,
+            "gatewaySocket": "deepseekharness.sock",
+            "gatewayPrefix": "/app/deepseekharness",
+            "control": {
+                "accessPerm": "readonly"
+            }
+        }
+    }
+}

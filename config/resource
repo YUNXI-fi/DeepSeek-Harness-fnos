@@ -1,0 +1,12 @@
+{
+    "data-share": {
+        "shares": [
+            {
+                "name": "deepseek-harness",
+                "permission": {
+                    "rw": ["deepseekharness"]
+                }
+            }
+        ]
+    }
+}
